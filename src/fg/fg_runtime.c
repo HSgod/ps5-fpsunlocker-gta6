@@ -206,8 +206,6 @@ static void *fg_pace_thread(void *arg) {
 
         uint32_t half_dt = frame_us >> 1; /* 16683 us for 30->60, 12500+ us for 40->80/VRR */
         uint32_t margin_us = (flip_rate == 3) ? 2500u : (half_dt >> 4);
-        if (margin_us < 200u)
-            margin_us = 200u;
         uint32_t lead_dt = is_60hz ? 0u : ((half_dt > margin_us) ? (half_dt - margin_us) : half_dt);
 
         if (base_real_ts > last_seen_real_ts)
@@ -276,7 +274,7 @@ static void *fg_pace_thread(void *arg) {
                 continue;
             }
             uint64_t now_flip = get_time();
-            uint64_t min_gap = is_60hz ? (uint64_t)(frame_us >> 1) : (uint64_t)((frame_us * 3u) >> 3);
+            uint64_t min_gap = (uint64_t)((frame_us * 3u) >> 3);
             if (last_fg_flip_us && now_flip > last_fg_flip_us &&
                 (now_flip - last_fg_flip_us) < min_gap) {
                 __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
@@ -752,9 +750,6 @@ uint64_t fg_hook_agc_setflip(uint64_t dcb, uint64_t handle, uint64_t buf_idx,
     const struct fg_rt_syms *s = fg_syms();
     struct fg_rt_ctx *c = fg_ctx();
     __atomic_fetch_add(&c->flip_count, 1u, __ATOMIC_RELAXED);
-    c->last_buf_idx = (uint32_t)buf_idx;
-    c->last_flip_mode = (uint32_t)mode;
-    __atomic_fetch_or(&c->buf_idx_mask, 1u << ((uint32_t)buf_idx & 7u), __ATOMIC_RELAXED);
     return ((fn_agc_setflip_t)(uintptr_t)s->fn_agc_setflip)(dcb, handle, buf_idx, mode, arg, f);
 }
 

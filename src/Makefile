@@ -32,7 +32,7 @@ fg_runtime_blob.h: fg/fg_runtime.c fg/fg_runtime.h fg/fg_runtime.ld offsets.h
 	$(CC) $(FG_CFLAGS) -c fg/fg_runtime.c -o fg_runtime.o
 	$(LD) -T fg/fg_runtime.ld --build-id=none -o fg_runtime.elf fg_runtime.o
 	$(OBJCOPY) -O binary -j .text fg_runtime.elf fg_runtime.bin
-	@sz=$$(wc -c < fg_runtime.bin); echo "FG_RUNTIME_BLOB size: $$sz / 6144 B"; test $$sz -le 6144
+	@sz=$$(wc -c < fg_runtime.bin); echo "FG_RUNTIME_BLOB size: $$sz / 5760 B"; test $$sz -le 5760
 	{ echo '/* Auto-generated from fg/fg_runtime.c */'; \
 	  echo 'static const uint8_t FG_RUNTIME_BLOB[] = {'; \
 	  od -An -tx1 -v fg_runtime.bin | awk '{ for (i=1; i<=NF; i++) printf "0x%s,", $$i; printf "\n"; }'; \
