@@ -76,7 +76,7 @@ int install_fg_runtime(uint32_t pid, uint64_t base, int *frozen, int *already, u
     uint32_t vo_h = 0, kern_h = 0;
     uint32_t cave_rva = 0u;
     uint64_t cave_va = 0, hook_reg = 0, hook_flip = 0;
-    uint64_t cur_reg = 0, cur_flip = 0, rb = 0;
+    uint64_t cur_reg = 0, cur_flip = 0, cur_agc_flip = 0, rb = 0;
     unsigned tries;
     int unfreezed = 0, sym_st;
     uint32_t out_w = (output_res == 1440u) ? 2560u : ((output_res == 1080u) ? 1920u : 3840u);
@@ -145,6 +145,11 @@ int install_fg_runtime(uint32_t pid, uint64_t base, int *frozen, int *already, u
         memcpy(syms.thr_name, "fg_pace", 8);
     }
     proc_read(pid, base + AGC_COMPUTE_GOT_RVA, (uint8_t *)&syms.fn_agc_compute, 8);
+    if (!proc_read(pid, base + AGC_SETFLIP_GOT_RVA, (uint8_t *)&cur_agc_flip, 8) &&
+        cur_agc_flip != 0 &&
+        !(cur_agc_flip >= base && cur_agc_flip < base + 0xe7c8000ull)) {
+        syms.fn_agc_setflip = cur_agc_flip;
+    }
     {
 #include "fg_shader_blob.h"
         if (sizeof(FG_SHADER_BLOB) <= sizeof(syms.shader_code)) {
@@ -236,6 +241,20 @@ int install_fg_runtime(uint32_t pid, uint64_t base, int *frozen, int *already, u
             !proc_write(pid, base + VO_SET_FLIP_RATE_GOT_RVA, (const uint8_t *)&hook_sfr, 8) &&
             !proc_read(pid, base + VO_SET_FLIP_RATE_GOT_RVA, (uint8_t *)&rb, 8) && rb == hook_sfr)
             logmsg("OK", "fg_rt: hooked SetFlipRate -> 0x%llx", (unsigned long long)hook_sfr);
+    }
+
+    if (syms.fn_agc_setflip) {
+        uint64_t hook_agc_flip = cave_va + FG_ENTRY_AGC_SETFLIP;
+        if (!proc_write(pid, base + AGC_SETFLIP_GOT_RVA, (const uint8_t *)&hook_agc_flip, 8) &&
+            !proc_read(pid, base + AGC_SETFLIP_GOT_RVA, (uint8_t *)&rb, 8) && rb == hook_agc_flip) {
+            logmsg("OK", "fg_rt: hooked sceAgcDcbSetFlip -> 0x%llx (orig=0x%llx)",
+                   (unsigned long long)hook_agc_flip, (unsigned long long)syms.fn_agc_setflip);
+        } else {
+            logmsg("WARN", "fg_rt: sceAgcDcbSetFlip GOT hook failed");
+        }
+    } else {
+        logmsg("WARN", "fg_rt: sceAgcDcbSetFlip GOT slot empty or unexpected (0x%llx)",
+               (unsigned long long)cur_agc_flip);
     }
 
     g_fg_cave_rva = cave_rva;

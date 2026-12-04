@@ -14,6 +14,7 @@ typedef uint64_t (*fn_proc_time_us_t)(void);
 typedef int32_t  (*fn_agc_compute_t)(uint32_t pipe_id, const void *submit_info);
 typedef int32_t  (*fn_pth_create_t)(void **, const void *, void *(*)(void *), void *, const char *);
 typedef int32_t  (*fn_usleep_t)(uint32_t);
+typedef uint64_t (*fn_agc_setflip_t)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 
 struct agc_submit_info {
     uint64_t cmd_va;
@@ -38,6 +39,8 @@ __asm__(
     "  jmp fg_hook_pssr_exec\n"
     "  .p2align 3\n"
     "  jmp fg_hook_set_flip_rate\n"
+    "  .p2align 3\n"
+    "  jmp fg_hook_agc_setflip\n"
     "  .p2align 3\n"
     ".previous\n"
 );
@@ -202,7 +205,9 @@ static void *fg_pace_thread(void *arg) {
             frame_us = (avg_us > 40000u) ? 40000u : avg_us;
 
         uint32_t half_dt = frame_us >> 1; /* 16683 us for 30->60, 12500+ us for 40->80/VRR */
-        uint32_t margin_us = (flip_rate == 3) ? 2500u : 1200u;
+        uint32_t margin_us = (flip_rate == 3) ? 2500u : (half_dt >> 4);
+        if (margin_us < 200u)
+            margin_us = 200u;
         uint32_t lead_dt = is_60hz ? 0u : ((half_dt > margin_us) ? (half_dt - margin_us) : half_dt);
 
         if (base_real_ts > last_seen_real_ts)
@@ -271,7 +276,7 @@ static void *fg_pace_thread(void *arg) {
                 continue;
             }
             uint64_t now_flip = get_time();
-            uint64_t min_gap = (uint64_t)(frame_us / 2u);
+            uint64_t min_gap = is_60hz ? (uint64_t)(frame_us >> 1) : (uint64_t)((frame_us * 3u) >> 3);
             if (last_fg_flip_us && now_flip > last_fg_flip_us &&
                 (now_flip - last_fg_flip_us) < min_gap) {
                 __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
@@ -285,7 +290,7 @@ static void *fg_pace_thread(void *arg) {
                  * In VRR LFC mode, also require pending == 0 so a duplicate frame never delays
                  * a real game frame (prevents input latency spikes). */
                 int late = ((cb == 0 || cb == 1) && base_real_ts && st[1] > base_real_ts);
-                uint32_t max_pending = (is_60hz || is_lfc) ? 0u : 1u;
+                uint32_t max_pending = is_60hz ? 0u : 1u;
                 if (!late && pending <= max_pending &&
                     (__atomic_load_n(&c->reg_state, __ATOMIC_ACQUIRE) & FG_BUFFER_REGISTERED) &&
                     vo_h == __atomic_load_n(&c->vo_handle, __ATOMIC_RELAXED)) {
@@ -554,7 +559,7 @@ static __attribute__((noinline)) fn_upscaler_exec_t record_upscaler_frame(uint32
         int lfc_idle = (__atomic_load_n(&c->pace_started, __ATOMIC_RELAXED) &&
                         ctrl->fg_lfc && g_us > 0u && g_us <= 18000u &&
                         cur_avg > 0u && cur_avg < 20500u);
-        uint64_t wait_limit_us = lfc_idle ? 0ull
+        uint64_t wait_limit_us = (lfc_idle || ctrl->fg_lfc) ? 0ull
                                : ((flip_rate == 1 || flip_rate == 3) ? 14000ull : 6000ull);
         for (;;) {
             c->flip_st_rc = poll_fst(get_fst, c->vo_handle, st);
@@ -618,7 +623,7 @@ static __attribute__((noinline)) fn_upscaler_exec_t record_upscaler_frame(uint32
                 /* Never dispatch FG on stale N-2 if N-1 hasn't landed on HDMI yet,
                  * and honor live pause/resume from ViceTuner Web UI (zero restart). */
                 if (!__atomic_load_n(&c->pace_started, __ATOMIC_RELAXED) ||
-                    (base_real_ts != 0ull && ctrl->fg_paused == 0u)) {
+                    ((base_real_ts != 0ull || ctrl->fg_lfc != 0u) && ctrl->fg_paused == 0u)) {
                     submit_fg_job(s, c, now, cur_buf, (int64_t)st[3], base_real_ts);
                 } else if (ctrl->fg_paused == 0u) {
                     __atomic_fetch_add(&c->fg_skip_cnt, 1u, __ATOMIC_RELAXED);
@@ -739,6 +744,18 @@ int32_t fg_hook_set_flip_rate(int32_t handle, int32_t rate) {
     else if (rate > 2)
         rate = 1; /* avoid SetFlipRate(3) boot crash on some 120 Hz displays; pace_game_frame holds 30 FPS */
     return ((fn_set_flip_rate_t)(uintptr_t)s->fn_set_flip_rate)(handle, rate);
+}
+
+__attribute__((used, visibility("hidden")))
+uint64_t fg_hook_agc_setflip(uint64_t dcb, uint64_t handle, uint64_t buf_idx,
+                             uint64_t mode, uint64_t arg, uint64_t f) {
+    const struct fg_rt_syms *s = fg_syms();
+    struct fg_rt_ctx *c = fg_ctx();
+    __atomic_fetch_add(&c->flip_count, 1u, __ATOMIC_RELAXED);
+    c->last_buf_idx = (uint32_t)buf_idx;
+    c->last_flip_mode = (uint32_t)mode;
+    __atomic_fetch_or(&c->buf_idx_mask, 1u << ((uint32_t)buf_idx & 7u), __ATOMIC_RELAXED);
+    return ((fn_agc_setflip_t)(uintptr_t)s->fn_agc_setflip)(dcb, handle, buf_idx, mode, arg, f);
 }
 
 __attribute__((used, visibility("hidden")))

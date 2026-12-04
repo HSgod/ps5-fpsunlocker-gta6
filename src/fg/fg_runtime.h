@@ -10,6 +10,11 @@
 #define FG_ENTRY_TAA2U_EXEC    0x10u
 #define FG_ENTRY_PSSR_EXEC     0x18u
 #define FG_ENTRY_SET_FLIP_RATE 0x20u
+#define FG_ENTRY_AGC_SETFLIP   0x28u
+
+#ifndef AGC_SETFLIP_GOT_RVA
+#define AGC_SETFLIP_GOT_RVA    0xa3eb6c0u /* sceAgcDcbSetFlip GOT slot */
+#endif
 
 /* FG_RT_CAVE_MAGIC is embedded as a 32-bit immediate in fg_runtime.c and patched
  * by gtavi-unlockfps.c to the dynamically discovered clean cave RVA (XOM-safe).
@@ -71,7 +76,8 @@ struct fg_rt_syms {
     uint32_t half_out_h_bits;  /* +0x94: IEEE-754 bits of 0.5f * out_h */
     uint32_t shader_size;      /* +0x98: PS5 Oberon gfx1013 shader size (<= 2048) */
     uint32_t reserved;         /* +0x9c */
-    uint8_t  shader_code[2048];/* +0xa0..+0x89f: PS5 Oberon gfx1013 ISA binary */
+    uint8_t  shader_code[2040];/* +0xa0..+0x897: PS5 Oberon gfx1013 ISA binary */
+    uint64_t fn_agc_setflip;   /* +0x898: original sceAgcDcbSetFlip from GOT */
 };
 _Static_assert(sizeof(struct fg_rt_syms) == 2208, "fg_rt_syms must be 2208 bytes");
 
