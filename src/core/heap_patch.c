@@ -197,42 +197,165 @@ int apply_base_highres_heap(uint32_t pid, uint64_t base, uint32_t base_highres,
 /* Full dynamic weather cycle unlock (0x14e7421..0x14e744f + 0x14e749f):
  * Switches the cycle selector from the restricted sunny regional list (0xd7970b8)
  * to all 181 cycles (0xb5) in the master table (0xd7970a8), with zero code cave. */
-int apply_weather_cycle_fix(uint32_t pid, uint64_t base, int *already) {
-    static const uint8_t orig47[47] = {
-        0x48,0x8b,0x74,0xd6,0x08,0x48,0x8d,0x3c,0xbf,0x31,0xd2,0x44,0x0f,0xb7,0x4c,0xfe,
-        0x10,0x41,0xf7,0xf1,0x41,0x89,0x57,0x08,0x4c,0x8b,0x44,0xfe,0x08,0x48,0x8b,0x3d,
-        0x63,0xfc,0x2a,0x0c,0x41,0x8b,0x04,0x90,0x48,0x8d,0x34,0x80,0x8d,0x42,0xff
-    };
-    static const uint8_t patch47[47] = {
-        0x6b,0xc0,0x43,0x66,0x0f,0x1f,0x44,0x00,0x00,0x31,0xd2,0x41,0xb9,0xb5,0x00,0x00,
-        0x00,0x41,0xf7,0xf1,0x0f,0x1f,0x40,0x00,0x0f,0x1f,0x44,0x00,0x00,0x48,0x8b,0x3d,
-        0x63,0xfc,0x2a,0x0c,0x89,0xd0,0x66,0x90,0x48,0x8d,0x34,0x80,0x8d,0x42,0x72
-    };
-    static const uint8_t orig4[4]  = { 0x41,0x8b,0x0c,0x90 };
-    static const uint8_t patch4[4] = { 0x89,0xd1,0x66,0x90 };
-    uint8_t cur47[47], cur4[4];
+/* Chapter-aware hybrid weather controller:
+ *   Cave @ 0x8f6a400 (72 B) + jmp @ 0x151bf25 (7 B).
+ *   Mailbox @ 0xe7c7f00: { uint32_t pending, set_hash, cycle_hash }.
+ *   When pending != 0, game thread locks 0xe6b6f10, calls 0x53bacd0(set, cyc), unlocks. */
+#define WFIX_CAVE_RVA      0x8f6a400u
+#define WFIX_SITE_RVA      0x151bf25u
+#define WFIX_MAILBOX_RVA   0xe7c7f00u
 
-    if (proc_read(pid, base + 0x14e7421u, cur47, sizeof(cur47)) ||
-        proc_read(pid, base + 0x14e749fu, cur4, sizeof(cur4)))
+int apply_weather_cycle_fix(uint32_t pid, uint64_t base, int *already) {
+    static const uint8_t cave72[72] = {
+        0x83,0x3d,0xf9,0xda,0x85,0x05,0x00,             /* cmp dword [0xe7c7f00], 0 */
+        0x74,0x33,                                       /* je .done (0x8f6a43c)     */
+        0xc7,0x05,0xed,0xda,0x85,0x05,0x00,0x00,0x00,0x00, /* mov dword [0xe7c7f00], 0 */
+        0x48,0x8d,0x3d,0xf6,0xca,0x74,0x05,             /* lea rdi, [0xe6b6f10]     */
+        0xe8,0x31,0x6c,0x09,0xf7,                        /* call 0x1050 (lock)       */
+        0x8b,0x3d,0xdf,0xda,0x85,0x05,                   /* mov edi, [0xe7c7f04]     */
+        0x8b,0x35,0xdd,0xda,0x85,0x05,                   /* mov esi, [0xe7c7f08]     */
+        0xe8,0xa0,0x08,0x45,0xfc,                        /* call 0x53bacd0           */
+        0x48,0x8d,0x3d,0xd9,0xca,0x74,0x05,             /* lea rdi, [0xe6b6f10]     */
+        0xe8,0xc4,0x6b,0x09,0xf7,                        /* call 0x1000 (unlock)     */
+        0x83,0x3d,0xbd,0x7f,0x06,0x02,0x00,             /* cmp dword [0xafd2400], 0 */
+        0xe9,0xe4,0x1a,0x5b,0xf8                         /* jmp 0x151bf2c            */
+    };
+    static const uint8_t orig7[7]  = { 0x83,0x3d,0xd4,0x64,0xab,0x09,0x00 };
+    static const uint8_t patch7[7] = { 0xe9,0xd6,0xe4,0xa4,0x07,0xcc,0xcc };
+    uint8_t cur7[7], cur_cave[72], zeros[12];
+
+    if (proc_read(pid, base + WFIX_SITE_RVA, cur7, sizeof(cur7)))
         return 0;
-    if (!memcmp(cur47, patch47, sizeof(patch47)) && !memcmp(cur4, patch4, sizeof(patch4))) {
-        if (already) *already = 1;
-        return 1;
+    if (!memcmp(cur7, patch7, sizeof(patch7))) {
+        if (!proc_read(pid, base + WFIX_CAVE_RVA, cur_cave, sizeof(cur_cave)) &&
+            !memcmp(cur_cave, cave72, sizeof(cave72))) {
+            if (already) *already = 1;
+            return 1;
+        }
     }
-    if (memcmp(cur47, orig47, sizeof(orig47)) || memcmp(cur4, orig4, sizeof(orig4))) {
-        logmsg("WARN", "weather_cycle: bytes at 0x14e7421/0x14e749f do not match stock");
+    if (memcmp(cur7, orig7, sizeof(orig7))) {
+        logmsg("WARN", "weather_fix: bytes at 0x151bf25 do not match stock");
         return 0;
     }
-    if (proc_write(pid, base + 0x14e7421u, patch47, sizeof(patch47)) ||
-        proc_write(pid, base + 0x14e749fu, patch4, sizeof(patch4)) ||
-        proc_read(pid, base + 0x14e7421u, cur47, sizeof(cur47)) ||
-        proc_read(pid, base + 0x14e749fu, cur4, sizeof(cur4)) ||
-        memcmp(cur47, patch47, sizeof(patch47)) || memcmp(cur4, patch4, sizeof(patch4))) {
-        logmsg("WARN", "weather_cycle: write/verify failed");
+    memset(zeros, 0, sizeof(zeros));
+    if (proc_write(pid, base + WFIX_MAILBOX_RVA, zeros, sizeof(zeros)) ||
+        proc_write(pid, base + WFIX_CAVE_RVA, cave72, sizeof(cave72)) ||
+        proc_write(pid, base + WFIX_SITE_RVA, patch7, sizeof(patch7)) ||
+        proc_read(pid, base + WFIX_SITE_RVA, cur7, sizeof(cur7)) ||
+        memcmp(cur7, patch7, sizeof(patch7))) {
+        logmsg("WARN", "weather_fix: mailbox hook write/verify failed");
         return 0;
     }
-    logmsg("OK", "weather_cycle patched at 0x%llx + 0x%llx (181-cycle unlock)",
-           (unsigned long long)(base + 0x14e7421u), (unsigned long long)(base + 0x14e749fu));
+    logmsg("OK", "weather_fix: hybrid chapter hook installed at 0x%llx (cave 0x%llx, 72 B)",
+           (unsigned long long)(base + WFIX_SITE_RVA),
+           (unsigned long long)(base + WFIX_CAVE_RVA));
     return 1;
+}
+
+static int wfix_has_flag(uint32_t pid, uint64_t table, uint32_t mask, uint32_t key) {
+    uint32_t idx = key & mask;
+    for (uint32_t step = 0; step < 64u; step++) {
+        uint32_t entry_key = 0;
+        if (proc_read(pid, table + (uint64_t)idx * 12u, (uint8_t *)&entry_key, 4u))
+            return 0;
+        if (entry_key == 0u) return 0;
+        if (entry_key == key) return 1;
+        idx = (idx + 1u) & mask;
+    }
+    return 0;
+}
+
+void weather_chapter_tick(uint32_t pid, uint64_t base, uint32_t mode) {
+    static uint32_t s_ticks = 0;
+    static uint32_t s_last_pid = 0;
+    static uint32_t s_last_cyc = 0;
+    if (pid != s_last_pid) {
+        s_last_pid = pid;
+        s_last_cyc = 0;
+        s_ticks = 0;
+    }
+    if (mode == 0u || mode > 5u) return;
+    if (++s_ticks < 20u) return; /* ~1 Hz (called every 50 ms) */
+    s_ticks = 0;
+
+    /* Respect mission / script weather overrides */
+    uint8_t ovr_flag = 0;
+    int32_t force_w = -1, script_w = -1;
+    if (proc_read(pid, base + 0xd796d50u, &ovr_flag, 1u) || ovr_flag != 0u) return;
+    if (proc_read(pid, base + 0xd796d68u, (uint8_t *)&force_w, 4u) || force_w != -1) return;
+    if (proc_read(pid, base + 0xd796d4cu, (uint8_t *)&script_w, 4u) || script_w >= 0) return;
+
+    uint32_t target_set = 0u, target_cyc = 0u;
+    const char *label = "unknown";
+
+    if (mode == 1u) {
+        /* Auto: detect highest completed/active story chapter */
+        uint32_t cap = 0u;
+        uint64_t table = 0u;
+        if (proc_read(pid, base + 0xc3546b8u, (uint8_t *)&cap, 4u) || cap == 0u || cap > 65536u)
+            return;
+        if (proc_read(pid, base + 0xc3546c0u, (uint8_t *)&table, 8u) || table == 0u)
+            return;
+        uint32_t mask = cap - 1u;
+        static const struct { uint32_t flag, set_h, cyc_h; const char *name; } chaps[5] = {
+            { 0x98175b29u, 0x6c51f409u, 0xb0f34e0cu, "Auto/Autumn" },
+            { 0x47b03a5cu, 0x91f6d955u, 0xe402eeeau, "Auto/Summer" },
+            { 0x35c1167eu, 0x6a4fdbc9u, 0x6f9d6d8au, "Auto/Spring" },
+            { 0x63f7f2ebu, 0x6a4fdbc9u, 0x011cfbc6u, "Auto/Ch2"    },
+            { 0x01612dbbu, 0x3eac282au, 0xd74c17e3u, "Auto/Winter" },
+        };
+        for (int i = 0; i < 5; i++) {
+            if (wfix_has_flag(pid, table, mask, chaps[i].flag)) {
+                target_set = chaps[i].set_h;
+                target_cyc = chaps[i].cyc_h;
+                label = chaps[i].name;
+                break;
+            }
+        }
+        if (target_cyc == 0u) return;
+    } else {
+        static const struct { uint32_t set_h, cyc_h; const char *name; } seasons[4] = {
+            { 0x3eac282au, 0xd74c17e3u, "Winter" },
+            { 0x6a4fdbc9u, 0x6f9d6d8au, "Spring" },
+            { 0x91f6d955u, 0xe402eeeau, "Summer" },
+            { 0x6c51f409u, 0xb0f34e0cu, "Autumn" },
+        };
+        target_set = seasons[mode - 2u].set_h;
+        target_cyc = seasons[mode - 2u].cyc_h;
+        label = seasons[mode - 2u].name;
+    }
+
+    /* Read active cycle hash from 0xd7970b8 */
+    uint32_t idx0 = 0u, idx1 = 0u;
+    uint16_t cnt0 = 0u, cnt1 = 0u;
+    uint64_t arr0 = 0u, arr1 = 0u;
+    if (!proc_read(pid, base + 0xd7970c8u, (uint8_t *)&idx0, 4u) &&
+        !proc_read(pid, base + 0xd7970c0u, (uint8_t *)&cnt0, 2u) &&
+        !proc_read(pid, base + 0xd7970b8u, (uint8_t *)&arr0, 8u) &&
+        idx0 < cnt0 && arr0 != 0u) {
+        uint64_t elem0 = arr0 + (uint64_t)idx0 * 24u;
+        if (!proc_read(pid, base + 0xd7970ccu, (uint8_t *)&idx1, 4u) &&
+            !proc_read(pid, elem0 + 0x10u, (uint8_t *)&cnt1, 2u) &&
+            !proc_read(pid, elem0 + 0x08u, (uint8_t *)&arr1, 8u) &&
+            idx1 < cnt1 && arr1 != 0u) {
+            uint32_t cur_cyc = 0u;
+            if (!proc_read(pid, arr1 + (uint64_t)idx1 * 40u, (uint8_t *)&cur_cyc, 4u) &&
+                cur_cyc == target_cyc) {
+                return; /* Already on target cycle */
+            }
+        }
+    }
+
+    /* Post request to 72 B mailbox hook */
+    uint32_t payload[2] = { target_set, target_cyc };
+    uint32_t pending = 1u;
+    if (!proc_write(pid, base + WFIX_MAILBOX_RVA + 4u, (uint8_t *)payload, 8u) &&
+        !proc_write(pid, base + WFIX_MAILBOX_RVA, (uint8_t *)&pending, 4u)) {
+        if (s_last_cyc != target_cyc) {
+            s_last_cyc = target_cyc;
+            logmsg("INFO", "weather_fix: applied %s (set=0x%08x cyc=0x%08x)",
+                   label, target_set, target_cyc);
+        }
+    }
 }
 

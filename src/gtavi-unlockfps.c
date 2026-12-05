@@ -289,6 +289,7 @@ int apply_base_highres_heap(uint32_t pid, uint64_t base, uint32_t base_highres,
 int apply_weather_cycle_fix(uint32_t pid, uint64_t base, int *already) {
     (void)pid; (void)base; (void)already; return 0;
 }
+void weather_chapter_tick(uint32_t pid, uint64_t base, uint32_t mode) { (void)pid; (void)base; (void)mode; }
 #endif
 
 static int is_skipped_pid(const uint32_t *skipped, unsigned n, uint32_t pid) {
@@ -1144,6 +1145,8 @@ int main(void) {
             if (alive) {
 #ifndef HOST_TEST
                 vt_bridge_poll(50);
+                if (g_cfg.weather_fix && g_active_base)
+                    weather_chapter_tick(patched_pid, g_active_base, g_cfg.weather_fix);
 #else
                 usleep(IDLE_POLL_USEC);
 #endif

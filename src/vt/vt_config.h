@@ -29,7 +29,7 @@ struct vt_config {
     uint32_t low_bvh;         /* 0/1 */
     uint32_t motion_blur;     /* 0/1 (default 1) */
     uint32_t close_fix;       /* 0/1 (default 1) */
-    uint32_t weather_fix;     /* 0/1 (default 0) */
+    uint32_t weather_fix;     /* 0=off, 1=auto(chapter), 2=winter, 3=spring, 4=summer, 5=autumn */
     uint32_t fg;              /* 0 = off, 1 = FrameGen, 2 = VRR LFC (frame doubling) */
 
     /* ViceTuner Web UI & live tuner settings */

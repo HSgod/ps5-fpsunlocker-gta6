@@ -10,5 +10,6 @@ int apply_highres_heap(uint32_t pid, uint64_t base, uint32_t heap_pages, uint32_
 int apply_base_highres_heap(uint32_t pid, uint64_t base, uint32_t base_highres,
                             uint32_t res_pct, uint32_t fg_enabled);
 int apply_weather_cycle_fix(uint32_t pid, uint64_t base, int *already);
+void weather_chapter_tick(uint32_t pid, uint64_t base, uint32_t mode);
 
 #endif /* HEAP_PATCH_H */

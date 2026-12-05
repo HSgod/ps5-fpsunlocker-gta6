@@ -63,7 +63,7 @@ void vt_config_clamp(struct vt_config *cfg) {
     cfg->low_bvh     = cfg->low_bvh ? 1u : 0u;
     cfg->motion_blur = cfg->motion_blur ? 1u : 0u;
     cfg->close_fix   = cfg->close_fix ? 1u : 0u;
-    cfg->weather_fix = cfg->weather_fix ? 1u : 0u;
+    if (cfg->weather_fix > 5u) cfg->weather_fix = 1u;
     if (cfg->fg > 2u) cfg->fg = 2u;
 
     if (cfg->web_port < 1024u || cfg->web_port > 65535u)
