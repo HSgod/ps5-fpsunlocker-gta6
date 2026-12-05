@@ -267,16 +267,32 @@ static int wfix_has_flag(uint32_t pid, uint64_t table, uint32_t mask, uint32_t k
 
 void weather_chapter_tick(uint32_t pid, uint64_t base, uint32_t mode) {
     static uint32_t s_ticks = 0;
+    static uint32_t s_cooldown = 0;
     static uint32_t s_last_pid = 0;
+    static uint32_t s_last_mode = 0;
     static uint32_t s_last_cyc = 0;
+    static uint32_t s_retries = 0;
     if (pid != s_last_pid) {
         s_last_pid = pid;
+        s_last_mode = 0;
         s_last_cyc = 0;
+        s_retries = 0;
         s_ticks = 0;
+        s_cooldown = 0;
+    }
+    if (mode != s_last_mode) {
+        s_last_mode = mode;
+        s_last_cyc = 0;
+        s_retries = 0;
+        s_cooldown = 0;
     }
     if (mode == 0u || mode > 5u) return;
     if (++s_ticks < 20u) return; /* ~1 Hz (called every 50 ms) */
     s_ticks = 0;
+    if (s_cooldown > 0u) {
+        s_cooldown--;
+        return;
+    }
 
     /* Respect mission / script weather overrides */
     uint8_t ovr_flag = 0;
@@ -346,16 +362,23 @@ void weather_chapter_tick(uint32_t pid, uint64_t base, uint32_t mode) {
         }
     }
 
+    /* Reset retry counter when target cycle changes (e.g. new chapter) */
+    if (s_last_cyc != target_cyc) {
+        s_last_cyc = target_cyc;
+        s_retries = 0;
+    }
+    if (s_retries >= 3u)
+        return; /* Stop spamming if game keeps overriding this cycle */
+
     /* Post request to 72 B mailbox hook */
     uint32_t payload[2] = { target_set, target_cyc };
     uint32_t pending = 1u;
     if (!proc_write(pid, base + WFIX_MAILBOX_RVA + 4u, (uint8_t *)payload, 8u) &&
         !proc_write(pid, base + WFIX_MAILBOX_RVA, (uint8_t *)&pending, 4u)) {
-        if (s_last_cyc != target_cyc) {
-            s_last_cyc = target_cyc;
-            logmsg("INFO", "weather_fix: applied %s (set=0x%08x cyc=0x%08x)",
-                   label, target_set, target_cyc);
-        }
+        s_retries++;
+        s_cooldown = 15u; /* 15 s cooldown after each native 0x53bacd0 call */
+        logmsg("INFO", "weather_fix: applied %s (set=0x%08x cyc=0x%08x, try %u/3)",
+               label, target_set, target_cyc, s_retries);
     }
 }
 
