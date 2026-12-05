@@ -68,7 +68,7 @@ static inline const volatile struct fg_rt_ctrl *fg_ctrl(void) {
     return (const volatile struct fg_rt_ctrl *)(fg_base() + (uint64_t)FG_RT_CTRL_RVA);
 }
 
-static inline void emit_release_mem(volatile uint32_t *p, uint64_t addr, uint32_t val) {
+static __attribute__((noinline)) void emit_release_mem(volatile uint32_t *p, uint64_t addr, uint32_t val) {
     p[0] = 0xc0064900u; /* PKT3_RELEASE_MEM, count=6 (8 dwords) */
     p[1] = 0x06000528u; /* EOP_TS + TC_WB/INV (exact GTAVI MEC template) */
     p[2] = 0x20010000u; /* DATA_SEL=1 (32-bit imm), DST_SEL=mem */
@@ -104,7 +104,7 @@ static __attribute__((noinline)) void copy8(volatile uint32_t *dst, const volati
     for (j = 0; j < 8; j++) dst[j] = src[j];
 }
 
-static inline void fill_swap_tsharp(volatile uint32_t *t, uint64_t va,
+static __attribute__((noinline)) void fill_swap_tsharp(volatile uint32_t *t, uint64_t va,
                                     uint32_t out_w, uint32_t out_h, uint32_t img_fmt) {
     uint32_t wm1 = out_w - 1u;
     uint32_t hm1 = out_h - 1u;
