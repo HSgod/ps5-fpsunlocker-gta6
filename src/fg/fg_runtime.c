@@ -79,7 +79,7 @@ static inline void emit_release_mem(volatile uint32_t *p, uint64_t addr, uint32_
     p[7] = 0u;
 }
 
-static inline uint32_t target_frame_us(const struct fg_rt_syms *s, const struct fg_rt_ctx *c) {
+static __attribute__((noinline)) uint32_t target_frame_us(const struct fg_rt_syms *s, const struct fg_rt_ctx *c) {
     uint32_t g_us = *(const volatile uint32_t *)(uintptr_t)(s->base + FG_TARGET_FT_US_RVA);
     if (g_us > 0u && g_us <= 18000u)
         return 16667u; /* 60 FPS live target (do not clamp to 30 when rate==1 on 120 Hz) */
@@ -99,7 +99,7 @@ static __attribute__((noinline)) int32_t poll_fst(fn_get_flip_st_t fn, int32_t h
     return fn(h, st);
 }
 
-static inline void copy8(volatile uint32_t *dst, const volatile uint32_t *src) {
+static __attribute__((noinline)) void copy8(volatile uint32_t *dst, const volatile uint32_t *src) {
     int j;
     for (j = 0; j < 8; j++) dst[j] = src[j];
 }
