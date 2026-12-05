@@ -93,7 +93,7 @@ static inline uint32_t target_frame_us(const struct fg_rt_syms *s, const struct 
     return 25000u;
 }
 
-static inline int32_t poll_fst(fn_get_flip_st_t fn, int32_t h, uint64_t st[16]) {
+static __attribute__((noinline)) int32_t poll_fst(fn_get_flip_st_t fn, int32_t h, uint64_t st[16]) {
     int k;
     for (k = 0; k < 16; k++) st[k] = 0;
     return fn(h, st);
