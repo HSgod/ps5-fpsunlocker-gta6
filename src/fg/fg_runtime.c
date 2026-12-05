@@ -239,7 +239,7 @@ static void *fg_pace_thread(void *arg) {
                         __atomic_store_n(&c->last_real_buf, (uint32_t)cb0, __ATOMIC_RELAXED);
                         if (st0[1] > last_seen_real_ts) {
                             last_seen_real_ts = st0[1];
-                            if (!base_real_ts) {
+                            if (!base_real_ts || is_lfc) {
                                 /* Real frame N-1 landed after submit_fg_job (GPU spike):
                                  * anchor to N-1 instead of falsely marking N-1 as late. */
                                 base_real_ts = st0[1];
@@ -287,12 +287,13 @@ static void *fg_pace_thread(void *arg) {
                 /* Strict monotonic guard: never flip (N-1)+0.5 if real frame N already landed.
                  * In VRR LFC mode, also require pending == 0 so a duplicate frame never delays
                  * a real game frame (prevents input latency spikes). */
-                int late = ((cb == 0 || cb == 1) && base_real_ts && st[1] > base_real_ts);
+                int late = !is_lfc && ((cb == 0 || cb == 1) && base_real_ts && st[1] > base_real_ts);
                 uint32_t max_pending = is_60hz ? 0u : 1u;
                 if (!late && pending <= max_pending &&
                     (__atomic_load_n(&c->reg_state, __ATOMIC_ACQUIRE) & FG_BUFFER_REGISTERED) &&
                     vo_h == __atomic_load_n(&c->vo_handle, __ATOMIC_RELAXED)) {
-                    int32_t rc = sub_flip(vo_h, 2, 1, flip_arg);
+                    int flip_buf = (is_lfc && (cb == 0 || cb == 1)) ? cb : 2;
+                    int32_t rc = sub_flip(vo_h, flip_buf, 1, flip_arg);
                     __atomic_store_n(&c->test_flip_rc, rc, __ATOMIC_RELAXED);
                     if (rc == 0) {
                         __atomic_fetch_add(&c->fg_flip_cnt, 1u, __ATOMIC_RELAXED);
